@@ -43,45 +43,37 @@ the desired `--name`; this repository does not modify deployment configs.
 The service has no built-in authentication; keep it private or use an
 authenticated reverse proxy.
 
-### Local OSV review (2026-10-25)
+### Dependency security review (2026-12-19)
 
-Local OSV Scanner 2.7.0 scanning found critical advisories in transitive
-dependencies. `requirements.txt` now explicitly pins certifi 2026.10.23 and
-Pillow 12.3.0 to prevent resolution to older vulnerable releases. Fresh builds
-already selected these versions during this review; these pins guarantee that
-selection rather than establish a reduction in fresh-build findings.
-
-Scanning the combined Python 3.13 dependency resolution still reports **five
-critical Pillow advisories**, all fixed in Pillow 13.0.0:
-[GHSA-332p-7hrc-92wf](https://osv.dev/vulnerability/GHSA-332p-7hrc-92wf),
-[GHSA-5x8w-8jj5-q52h](https://osv.dev/vulnerability/GHSA-5x8w-8jj5-q52h),
-[GHSA-8g5g-8vmr-9782](https://osv.dev/vulnerability/GHSA-8g5g-8vmr-9782),
-[GHSA-v9pv-5gc8-w2m6](https://osv.dev/vulnerability/GHSA-v9pv-5gc8-w2m6), and
-[GHSA-w889-685w-c8fh](https://osv.dev/vulnerability/GHSA-w889-685w-c8fh).
-Gradio 6.17.3 requires `pillow<13.0`; the latest Gradio 6.30.0 has the same
-restriction. Upgrading Pillow to 13 would violate dependency metadata and the
-image's dependency checks. These findings remain open pending upstream support.
+`gradio` (along with its transitive `pillow` and `orjson` dependencies) is no
+longer installed in the runtime image. Neither `breeze-tts` nor `qwen_tts`
+library imports use `gradio`, `PIL`, or `orjson`; `qwen-tts` only imports
+`gradio` in its unused `qwen_tts/cli/demo.py` CLI script. Removing `gradio`
+eliminates all Pillow `<13.0` and `orjson` advisories from the runtime without
+changing inference libraries. `requirements.txt` and `requirements-test.txt`
+also explicitly pin `certifi`, `idna`, `anyio`, and `pygments` to prevent
+resolution to older vulnerable transitive releases.
 
 The default source scan resolves each requirements file independently, including
-Qwen's dependencies even though Docker installs Qwen with `--no-deps`. It reports
-older AnyIO, Torch, Gradio, and other versions overridden by the image's explicit
-pins. OSV's resolver also cannot resolve the custom CUDA wheel versions. Use a
-combined resolution to distinguish those findings from the intended Python set:
+Qwen's dependencies even though Docker installs Qwen with `--no-deps`. It
+reports older Pillow, Starlette, Gradio, Orjson, AnyIO, Torch, Certifi, and
+IDNA versions that are either absent from the final image or overridden by
+explicit pins. OSV's resolver also resolves `torch` in `requirements.txt`
+separately from `requirements-torch.txt` (`torch==2.14.1+cu130`). Use a
+combined resolution to inspect the actual runtime Python package set:
 
 ```sh
 mkdir -p /tmp/breeze-osv
-uv pip compile requirements-torch.txt requirements.txt requirements-audio.txt \
-  requirements-qwen.txt requirements-test.txt --python-version 3.13 \
+uv pip compile requirements-torch.txt requirements.txt \
+  --python-version 3.13 \
   --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match \
   -o /tmp/breeze-osv/requirements.txt
 osv-scanner scan source /tmp/breeze-osv --no-resolve
 ```
 
-Both AMD64 and ARM64 resolutions passed. A temporary Python 3.13 environment
-passed dependency metadata checks, certificate bundle loading, PNG/JPEG/TIFF
-round trips, Gradio image component construction, and a FastAPI HTTP smoke test.
-This review did not build or scan the container's Debian/native libraries or
-rerun GPU synthesis. No advisories are suppressed.
+With `gradio` removed, the only remaining runtime Python advisories are in the
+upstream-pinned `transformers==4.57.3` and `accelerate==1.12.0` packages
+(detailed below). No advisories are suppressed.
 
 ### Security caveat for preserved compatibility pins
 
@@ -127,11 +119,11 @@ ffplay -f s16le -ar 24000 -ac 1 breeze.pcm
 - Debian 13 / Python 3.13, virtual environment at `/opt/venv`. PyTorch's
   official CUDA wheels supply runtime libraries, without a devel/toolkit image.
 - Reviewed Dependabot bumps update **torch to 2.14.1+cu130** and **NumPy to
-  2.5.2**; the earlier GPU-validated image used Torch 2.13.0 and NumPy 2.3.5.
+  2.5.5**; the earlier GPU-validated image used Torch 2.13.0 and NumPy 2.3.5.
   Preserves **torchaudio 2.11.0+cu130**, **transformers 4.57.3**,
   **accelerate 1.12.0**, **qwen-tts 0.1.1**. Remaining direct inference
   dependencies are explicitly pinned in `requirements*.txt` to the installed
-  versions from that image except the reviewed NumPy bump; Dependabot can
+  versions from that image (with unused `gradio` omitted); Dependabot can
   propose further upgrades. This exact Torch 2.14.1 serving image passed the
   GB10 GPU tests recorded below.
 - CPU checks inspect the wheel's compiled `sm_120` target (the earlier image
@@ -140,8 +132,9 @@ ffplay -f s16le -ar 24000 -ac 1 breeze.pcm
   exception: no matching Torchaudio 2.14 CUDA wheel was available when migrating.
   The downloaded Torchaudio 2.11 CUDA wheel declares no Torch requirement in
   its dependency metadata, so version differences do not break requirement checks.
-  Torchaudio and Qwen are installed with `--no-deps`, with **all dependencies
-  declared explicitly**. Every unsatisfied dependency requirement fails CI.
+  Torchaudio and Qwen are installed with `--no-deps`, with **all runtime
+  dependencies declared explicitly** (omitting `qwen-tts`'s unused `gradio`
+  CLI demo dependency). Every other unsatisfied dependency requirement fails CI.
   Python 3.13's bundled pip reports the ARM64 cuSPARSELt 0.8.1 wheel as
   unsupported after successfully installing its ARM64 wheel (an internal wheel
   platform-tag defect); CI validates requirements directly with packaging and

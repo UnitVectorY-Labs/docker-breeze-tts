@@ -9,13 +9,11 @@ numpy==2.5.5
 einops==0.8.2
 librosa==1.0.0
 onnxruntime==1.31.0
-gradio==6.17.3
 sox==1.5.0
 anyio==4.14.2
 starlette==1.6.0
 huggingface-hub==0.36.2
 safetensors==0.8.0
-# Security pins for transitive HTTP/image dependencies.
-certifi==2026.10.23
-# Gradio requires Pillow <13; 13.0.0 security fixes remain upstream-blocked.
-pillow==12.3.0
+# Security pins for transitive HTTP/TLS dependencies.
+certifi==2026.11.20
+idna==3.22

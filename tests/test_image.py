@@ -1,5 +1,6 @@
 """No weights, network, or GPU are needed for these runtime checks."""
 import importlib
+import importlib.util
 import os
 import shutil
 from importlib import metadata
@@ -13,9 +14,11 @@ import torchaudio
 def test_runtime_imports():
     for name in (
         "breeze_infer.api", "qwen_tts", "onnxruntime", "librosa",
-        "soundfile", "accelerate", "transformers", "sox", "gradio",
+        "soundfile", "accelerate", "transformers", "sox",
     ):
         importlib.import_module(name)
+    for unused in ("gradio", "PIL", "orjson"):
+        assert importlib.util.find_spec(unused) is None, f"Unexpected unused package installed: {unused}"
 
 
 def test_cpu_audio_and_bfloat16():
@@ -30,10 +33,16 @@ def test_cpu_audio_and_bfloat16():
 
 
 def test_dependency_metadata():
+    # qwen-tts only imports gradio inside its unused CLI demo (qwen_tts/cli/demo.py);
+    # omitting gradio avoids pulling vulnerable Pillow <13 / orjson into the headless API image.
+    omitted_optional = {("qwen-tts", "gradio")}
     for distribution in metadata.distributions():
+        dist_name = distribution.metadata["Name"].lower()
         for raw in distribution.requires or []:
             requirement = Requirement(raw)
             if requirement.marker and not requirement.marker.evaluate({'extra': ''}):
+                continue
+            if (dist_name, requirement.name.lower()) in omitted_optional:
                 continue
             assert metadata.version(requirement.name) in requirement.specifier, raw
 
